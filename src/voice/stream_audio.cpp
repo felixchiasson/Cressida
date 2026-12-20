@@ -408,7 +408,8 @@ namespace voice {
               applied = revision;
               reset = request != activeRequest || (!publishing && settings.outputDevice != requested.outputDevice);
               sourcesChanged = sources != selected;
-              flushPlayback = settings.deafened != requested.deafened;
+              // Flush on deafen only. On resume, receiveAt() may already have queued fresh audio.
+              flushPlayback = !settings.deafened && requested.deafened;
               activeRequest = request;
               settings = requested;
               sources = selected;
