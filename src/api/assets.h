@@ -14,6 +14,8 @@
 #include <vector>
 
 namespace api {
+  // Stream a Discord attachment directly into the save dialog's temporary file.
+  bool saveOriginalImage(const std::string& url, int fd, const std::function<bool()>& cancelled);
   struct Asset {
     std::string path;
     std::vector<unsigned char> bytes;

@@ -84,7 +84,7 @@ namespace app {
         GMainContext* context, GCancellable* cancellation, std::uint64_t id, const std::string& title,
         const std::vector<std::string>& types, std::size_t maximum, bool multiple, bool saving, const std::string& name,
         std::span<const std::uint8_t> bytes, std::size_t maximumFiles, std::size_t maximumTotal,
-        std::string& parentWindow
+        std::string& parentWindow, const FilePicker::Writer& writer
     ) {
       PickedFile result{.request = id};
       GError* error = nullptr;
@@ -226,7 +226,7 @@ namespace app {
       result.error = state->error;
       if (!result.cancelled && result.error.empty() && !state->uri.empty()) {
         if (saving)
-          result = FilePicker::writeSelection(state->uri, bytes, cancellation);
+          result = FilePicker::writeSelection(state->uri, bytes, cancellation, writer);
         else if (multiple) {
           std::size_t total = 0;
           for (const auto& uri : state->uris) {
@@ -354,7 +354,8 @@ namespace app {
     m_condition.notify_all();
   }
   void FilePicker::save(
-      std::uint64_t id, std::string name, std::string mime, std::vector<std::uint8_t> bytes, std::string parentWindow
+      std::uint64_t id, std::string name, std::string mime, std::vector<std::uint8_t> bytes, std::string parentWindow,
+      Writer writer
   ) {
     auto* validName = g_utf8_make_valid(name.data(), name.size());
     name = validName;
@@ -370,7 +371,8 @@ namespace app {
           .maximum = maximumSavedBytes,
           .saving = true,
           .name = std::move(name),
-          .bytes = std::move(bytes)
+          .bytes = std::move(bytes),
+          .writer = std::move(writer)
       };
     }
     m_condition.notify_all();
@@ -409,13 +411,15 @@ namespace app {
           result.error = "Choose local files within the available attachment count.";
         else
           result = readFiles(uris, request.types, request.maximum, request.maximumTotal, cancellation);
-      } else if (request.saving && (request.bytes.empty() || request.bytes.size() > maximumSavedBytes))
+      } else if (
+          request.saving && !request.writer && (request.bytes.empty() || request.bytes.size() > maximumSavedBytes)
+      )
         result.error = "This image is empty or too large to save.";
       else
         result = selectFile(
             context, cancellation, request.id, request.title, request.types, request.maximum, request.multiple,
             request.saving, request.name, request.bytes, request.maximumFiles, request.maximumTotal,
-            request.parentWindow
+            request.parentWindow, request.writer
         );
       result.request = request.id;
       result.saving = request.saving;
@@ -553,15 +557,16 @@ namespace app {
     }
     return result;
   }
-  PickedFile
-  FilePicker::writeSelection(const std::string& uri, std::span<const std::uint8_t> bytes, GCancellable* cancellation) {
+  PickedFile FilePicker::writeSelection(
+      const std::string& uri, std::span<const std::uint8_t> bytes, GCancellable* cancellation, const Writer& writer
+  ) {
     PickedFile result{.saving = true};
     const auto cancelled = [&] { return cancellation && g_cancellable_is_cancelled(cancellation); };
     if (cancelled()) {
       result.cancelled = true;
       return result;
     }
-    if (bytes.empty() || bytes.size() > maximumSavedBytes) {
+    if (writer ? !bytes.empty() : bytes.empty() || bytes.size() > maximumSavedBytes) {
       result.error = "This image is empty or too large to save.";
       return result;
     }
@@ -615,6 +620,12 @@ namespace app {
     } temporaryGuard{directory, descriptor, temporary};
     if (descriptor < 0) {
       result.error = "Could not save to the selected file.";
+      return result;
+    }
+    if (writer && !writer(descriptor, cancellation)) {
+      result.cancelled = cancelled();
+      if (!result.cancelled)
+        result.error = "Could not download the original image.";
       return result;
     }
     constexpr std::size_t writeChunkSize = 64 * 1024;

@@ -7,10 +7,12 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <curl/curl.h>
 #include <memory>
+#include <unistd.h>
 #include <utility>
 
 namespace api {
@@ -58,18 +60,33 @@ namespace api {
       std::vector<unsigned char> bytes;
       std::stop_token stop;
       bool oversized = false, bufferFailed = false;
+      int destination = -1;
+      std::function<bool()> cancelled;
+      bool stopped() const { return stop.stop_requested() || (cancelled && cancelled()); }
     };
     size_t receive(char* bytes, size_t size, size_t count, void* context) noexcept {
       auto& download = *static_cast<Download*>(context);
       const auto length = size * count;
-      if (download.stop.stop_requested())
+      if (download.stopped())
         return 0;
-      if (length > maxUploadBytes - download.bytes.size()) {
+      if (download.destination >= 0) {
+        for (size_t at = 0; at < length;) {
+          const auto n = ::write(download.destination, bytes + at, length - at);
+          if (n < 0 && errno == EINTR)
+            continue;
+          if (n <= 0)
+            return 0;
+          at += static_cast<size_t>(n);
+        }
+      }
+      // A streamed save only needs the signature in memory.
+      const auto keep = download.destination < 0 ? length : std::min(length, 8 - download.bytes.size());
+      if (keep > maxUploadBytes - download.bytes.size()) {
         download.oversized = true;
         return 0;
       }
       try {
-        download.bytes.insert(download.bytes.end(), bytes, bytes + length);
+        download.bytes.insert(download.bytes.end(), bytes, bytes + keep);
       } catch (...) {
         download.bufferFailed = true;
         return 0;
@@ -77,16 +94,12 @@ namespace api {
       return length;
     }
     int progress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) noexcept {
-      return static_cast<Download*>(context)->stop.stop_requested();
+      return static_cast<Download*>(context)->stopped();
     }
-    Asset load(
-        CURL* curl, const std::string& path, bool videoPoster, bool timelineAnimation, std::stop_token stop,
-        AssetDiagnostics& diagnostics
-    ) {
-      Download data{{}, stop};
-      if (!curl && !stop.stop_requested())
+    void fetch(CURL* curl, const std::string& path, Download& data, AssetDiagnostics& diagnostics) {
+      if (!curl && !data.stopped())
         diagnostics.failure(AssetFailure::Initialize);
-      if (curl && !stop.stop_requested()) {
+      if (curl && !data.stopped()) {
         curl_easy_reset(curl);
         const std::string url = mediaUrl(path);
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
@@ -96,7 +109,9 @@ namespace api {
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 3000L);
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 8000L);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, data.destination < 0 ? 8000L : 300000L);
+        if (data.destination >= 0)
+          curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, curl_off_t{512 * 1024 * 1024});
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, receive);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &data);
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
@@ -106,7 +121,7 @@ namespace api {
         network_profile::transferred("asset", curl, status);
         long code = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
-        if (!stop.stop_requested()) {
+        if (!data.stopped()) {
           if (data.oversized)
             diagnostics.failure(AssetFailure::EncodedLimit, code, static_cast<int>(status), data.bytes.size());
           else if (data.bufferFailed)
@@ -117,12 +132,19 @@ namespace api {
             diagnostics.failure(AssetFailure::Response, code);
           else if (data.bytes.empty())
             diagnostics.failure(AssetFailure::Empty, code);
-          else
+          else if (data.destination < 0)
             logger.debug("asset fetched bytes={}", data.bytes.size());
         }
         if (status != CURLE_OK || code != 200)
           std::vector<unsigned char>{}.swap(data.bytes);
       }
+    }
+    Asset load(
+        CURL* curl, const std::string& path, bool videoPoster, bool timelineAnimation, std::stop_token stop,
+        AssetDiagnostics& diagnostics
+    ) {
+      Download data{{}, stop};
+      fetch(curl, path, data, diagnostics);
       auto animation = timelineAnimation && !videoPoster ? media::prepareLargeAnimation(data.bytes, stop) : nullptr;
       if (!animation)
         animation = videoPoster ? media::decodeVideoPoster(data.bytes, stop) : media::decodeAnimation(data.bytes, stop);
@@ -144,6 +166,19 @@ namespace api {
       return {path, std::move(data.bytes), std::move(animation)};
     }
   } // namespace
+  bool saveOriginalImage(const std::string& url, int fd, const std::function<bool()>& cancelled) {
+    if (fd < 0 || !url.starts_with("https://cdn.discordapp.com/attachments/") || mediaUrl(url).empty())
+      return false;
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+    AssetDiagnostics diagnostics;
+    Download data{.destination = fd, .cancelled = cancelled};
+    fetch(curl.get(), url, data, diagnostics);
+    return !data.stopped()
+        && data.bytes.size() == 8
+        && (std::memcmp(data.bytes.data(), "\x89PNG\r\n\x1a\n", 8) == 0
+            || std::memcmp(data.bytes.data(), "\xff\xd8\xff", 3) == 0);
+  }
+
   Assets::Assets() : Assets(Loader{}) {}
   Assets::Assets(Loader loader) : m_loader(std::move(loader)) {
     for (int i = 0; i < 2; ++i)

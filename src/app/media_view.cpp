@@ -1,4 +1,5 @@
 #include "app/client_application.h"
+#include "app/image_preview.h"
 #include "app/theme.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "render/core/image_encoder.h"
@@ -162,11 +163,26 @@ namespace app {
         mime = draft->upload.mime;
         name = draft->upload.filename;
       } else {
-        const auto source = link.empty() ? m_viewImage : link;
+        mime = previewImageMime(link);
+        auto source = link.empty() ? m_viewImage : link;
+        if (!mime.empty()) {
+          if (action == Action::CopyImage)
+            source = m_viewImage;
+          else if (source.starts_with(attachmentProxy))
+            source.replace(0, attachmentProxy.size(), attachmentCdn);
+        }
         auto& cached = m_images[source];
         cached.uses |= imageUseMask(ImageUse::Content);
         if (cached.bytes.empty()) {
-          if (!m_demo && (m_pendingImages.contains(source) || m_assets.request(source))) {
+          if (!m_demo && !mime.empty() && action == Action::SaveImage) {
+            m_imageSaveRequest = ++m_imageSaveSerial;
+            saveFileChooser(
+                m_imageSaveRequest, imageFilename(source, mime), mime, {}, [source](int fd, GCancellable* cancel) {
+                  return api::saveOriginalImage(source, fd, [cancel] { return g_cancellable_is_cancelled(cancel); });
+                }
+            );
+            m_imageStatus = "Choose where to save the original image…";
+          } else if (!m_demo && (m_pendingImages.contains(source) || m_assets.request(source))) {
             m_pendingImages[source] |= imageUseMask(ImageUse::Content);
             m_imageActionSource = source;
             m_imageActionViewer = m_viewImage;
@@ -454,8 +470,18 @@ namespace app {
       image->setFitMode(ImageFitMode::Contain);
       image->setRadius(Style::scaledRadius(Style::surfaceRadius));
       imageLayer->addChild(std::move(image));
-    } else
-      picture(*imageLayer, x, y, iw, ih, m_viewImage, Style::surfaceRadius, true, false, ImageFitMode::Contain);
+    } else {
+      // Keep the chat texture visible while fetching the larger image, including on a failed request.
+      const auto fallback = metadata == m_viewerImages.end() || metadata->chatPreview.empty()
+          ? m_images.end()
+          : m_images.find(metadata->chatPreview);
+      const bool ready = fallback != m_images.end() && fallback->second.texture.valid();
+      if (!picture(*imageLayer, x, y, iw, ih, m_viewImage, Style::surfaceRadius, !ready, false, ImageFitMode::Contain)
+          && ready)
+        picture(
+            *imageLayer, x, y, iw, ih, metadata->chatPreview, Style::surfaceRadius, false, false, ImageFitMode::Contain
+        );
+    }
     root.addChild(std::move(imageLayer));
     const float hitX = std::max(left, left + x), hitY = std::max(top, top + y);
     const float hitRight = std::min(left + availableW, left + x + iw),
