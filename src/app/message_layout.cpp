@@ -1208,6 +1208,52 @@ namespace app {
     }
   } // namespace
   namespace {
+    std::string chatPreviewUrl(const MessagePicture& picture) {
+      const auto& media = picture.media;
+      constexpr std::string_view proxy = "https://media.discordapp.net/attachments/";
+      constexpr std::string_view cdn = "https://cdn.discordapp.com/attachments/";
+      if (picture.animated || picture.video || !picture.videoSource.empty() || picture.sticker)
+        return {};
+
+      const auto url = std::string_view(media.url).substr(0, media.url.find('#'));
+      if (!url.starts_with(proxy) && !url.starts_with(cdn))
+        return {};
+      const auto attachment = url.substr(url.starts_with(proxy) ? proxy.size() : cdn.size());
+      const auto path = attachment.substr(0, attachment.find('?'));
+      const auto dot = path.rfind('.');
+      if (dot == path.npos)
+        return {};
+      const std::string extension(path.substr(dot));
+      if (g_ascii_strcasecmp(extension.c_str(), ".png") != 0
+          && g_ascii_strcasecmp(extension.c_str(), ".jpg") != 0
+          && g_ascii_strcasecmp(extension.c_str(), ".jpeg") != 0)
+        return {};
+      const auto query = attachment.substr(path.size());
+      if (query.contains("animated=") || query.contains("width=") || query.contains("height="))
+        return {};
+
+      // A pasted preview can specify a size that Discord omitted from the proxy URL.
+      const auto link = std::string_view(picture.link).substr(0, picture.link.find('#'));
+      if (link.starts_with(proxy)
+          && link.contains("width=")
+          && link.contains("height=")
+          && link.substr(0, link.find('?')).substr(proxy.size()) == path)
+        return api::mediaUrl(link);
+
+      constexpr int maximumEdge = 1024;
+      const int edge = std::max(media.width, media.height);
+      if (edge <= maximumEdge || media.width <= 0 || media.height <= 0)
+        return {};
+      const auto scaled = [edge](int dimension) {
+        return std::to_string(std::max(1, (dimension * maximumEdge + edge / 2) / edge));
+      };
+      std::string preview(proxy);
+      preview += attachment;
+      preview += url.contains('?') ? "&width=" : "?width=";
+      preview += scaled(media.width) + "&height=" + scaled(media.height);
+      return api::mediaUrl(preview);
+    }
+
     MessageLayout parseMessage(
         std::string_view content, float width, const MessageMeasure& measure, float fontSize,
         const std::map<std::string, std::string>& mentions, const MessageOptions& options, float emojiSize,
@@ -2024,6 +2070,9 @@ namespace app {
       result.boxes[box].height = y - start;
       result.embeds.push_back({0, start, cardWidth, y - start});
     }
+    // Cache the request URL with the layout and keep the source intact for image actions.
+    for (auto& picture : result.pictures)
+      picture.chatPreview = chatPreviewUrl(picture);
     if (!message.stickers.empty()) {
       if (y > 0)
         y += 4;
