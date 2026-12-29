@@ -1154,6 +1154,41 @@ namespace app {
     return picture(parent, x, y, size, size, path, 0, false, false, ImageFitMode::Contain);
   }
 
+  void ClientApplication::prefetchPreviews(const std::vector<const std::string*>& previews) {
+    // Remember attempts only while nearby, so eviction cannot start a download loop.
+    std::erase_if(m_prefetchedPreviews, [&](const auto& path) {
+      return std::ranges::none_of(previews, [&](const auto* preview) { return *preview == path; });
+    });
+    // Yield the speculative worker when visible requests need the whole pool.
+    const bool available = !previews.empty() && m_assets.canPrefetch(m_pendingPreview);
+    if (!m_pendingPreview.empty() && (!available || !m_prefetchedPreviews.contains(m_pendingPreview))) {
+      if (m_pendingPreview != m_imageActionSource) {
+        m_assets.cancel(m_pendingPreview);
+        m_pendingImages.erase(m_pendingPreview);
+        m_prefetchedPreviews.erase(m_pendingPreview);
+      }
+      m_pendingPreview.clear();
+    }
+
+    if (!available || !m_pendingPreview.empty())
+      return;
+    for (const auto* preview : previews) {
+      const auto& path = *preview;
+      if (m_pendingImages.contains(path) || m_prefetchedPreviews.contains(path))
+        continue;
+      auto& cached = m_images[path];
+      if (cached.texture.valid() || std::chrono::steady_clock::now() < cached.retry)
+        continue;
+      if (m_assets.request(path, false, true)) {
+        cached.touched = ++m_imageSerial;
+        m_pendingImages[path] = imageUseMask(ImageUse::Timeline);
+        m_prefetchedPreviews.insert(path);
+        m_pendingPreview = path;
+        break;
+      }
+    }
+  }
+
   bool ClientApplication::picture(
       Node& parent, float x, float y, float width, float height, const std::string& path, float radius,
       bool placeholder, bool videoPoster, ImageFitMode fit, std::optional<std::chrono::milliseconds> animationTime,
@@ -1225,6 +1260,8 @@ namespace app {
       pending->second |= cached.uses;
     cached.touched = ++m_imageSerial;
     cached.visibleDraw = m_animationDraw;
+    if (path == m_pendingPreview)
+      m_pendingPreview.clear();
     if (!cached.texture.valid()) {
       if (!m_demo
           && !m_pendingImages.contains(path)
@@ -1393,6 +1430,7 @@ namespace app {
     m_videoVisible = false;
     if (!m_videoExpanded)
       m_videoPosters.clear();
+    std::vector<const std::string*> nearbyPreviews;
     ++m_animationDraw;
     m_animationDelay = std::chrono::milliseconds::max();
     const bool lightMode = resolveLightMode(m_preferences.theme, m_themeSnapshot.systemLight);
@@ -3431,13 +3469,52 @@ namespace app {
               "Wave to say hi!", true
           );
         std::vector<TimelineAnchor::Row> visibleAnchors;
+        std::size_t firstVisible = timeline.size(), pastVisible = 0;
         float rowY = (bottom - totalHeight) + m_messageScroll + timelineTopPadding + introHeight;
         for (std::size_t i = 0; i < timeline.size(); ++i) {
           if (unreadIndex && i == *unreadIndex)
             rowY += unreadHeight;
-          if (rowY + heights[i] > top && rowY < bottom)
+          if (rowY + heights[i] > top && rowY < bottom) {
+            firstVisible = std::min(firstVisible, i);
+            pastVisible = i + 1;
             visibleAnchors.push_back({timeline[i].id, rowY});
+          }
           rowY += heights[i];
+        }
+        if (!visibleAnchors.empty()
+            && !m_demo
+            && m_window.visible()
+            && m_preferences.showImages
+            && !settingsVisible()
+            && m_viewImage.empty()
+            && !m_videoExpanded
+            && m_dialogKind.empty()) {
+          // Chat offsets increase toward older messages. Keep the direction after scrolling stops.
+          const float target = m_scrolling.target(m_messageScroll);
+          if (target != m_previewScrollTarget)
+            m_prefetchOlder = target > m_previewScrollTarget;
+          m_previewScrollTarget = target;
+
+          // One static chat preview per neighboring message.
+          const auto collect = [&](std::size_t i) {
+            const auto& message = timeline[i];
+            if (message.deleted || blockedMessage(message) || message.id.starts_with("pending:"))
+              return;
+            for (const auto& pic : layouts[i]->pictures) {
+              if (pic.chatPreview.empty() || (pic.spoiler && !spoilersVisible(message.id)))
+                continue;
+              nearbyPreviews.push_back(&pic.chatPreview);
+              break;
+            }
+          };
+          for (const bool older : {m_prefetchOlder, !m_prefetchOlder}) {
+            for (std::size_t offset = 0; offset < 2; ++offset) {
+              if (older && firstVisible > offset)
+                collect(firstVisible - 1 - offset);
+              if (!older && pastVisible + offset < timeline.size())
+                collect(pastVisible + offset);
+            }
+          }
         }
         m_timelineAnchor.remember(std::move(visibleAnchors), m_messageScroll);
         if (!m_demo && !m_dmMode)
@@ -3990,6 +4067,7 @@ namespace app {
       });
       m_window.invalidate();
     }
+    prefetchPreviews(nearbyPreviews);
     for (auto& [_, image] : m_images)
       if ((image.streamPlayback || image.streamFailed) && image.playingDraw != m_animationDraw)
         image.resetStreamPlayback();
@@ -4965,6 +5043,13 @@ namespace app {
     for (auto& asset : m_assets.drain()) {
       m_desktopNotifications.avatarLoaded(asset.path, asset.bytes);
       const auto pending = m_pendingImages.extract(asset.path);
+      if (asset.path == m_pendingPreview) {
+        m_pendingPreview.clear();
+        if (asset.bytes.empty() && asset.path != m_imageActionSource) {
+          imagesChanged = true;
+          continue;
+        }
+      }
       auto& cached = m_images[asset.path];
       cached.uses |= pending.empty() ? imageUseMask(ImageUse::Content) : pending.mapped();
       if (!asset.bytes.empty() && m_window.context().makeCurrent(m_window.target())) {

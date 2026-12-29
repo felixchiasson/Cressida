@@ -25,6 +25,8 @@ namespace api {
   class Assets {
   public:
     using Loader = std::function<Asset(const std::string&, bool, std::stop_token)>;
+    bool canPrefetch(const std::string& pendingPreview);
+
     Assets();
     explicit Assets(Loader loader);
     ~Assets();

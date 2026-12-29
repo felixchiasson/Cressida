@@ -249,6 +249,13 @@ namespace api {
     m_capacity.notify_all();
     return results;
   }
+  bool Assets::canPrefetch(const std::string& pendingPreview) {
+    std::lock_guard lock(m_mutex);
+    // Completed results await the UI thread but no longer occupy workers.
+    const auto outstanding = m_pending.size() - m_results.size();
+    return outstanding < m_workers.size() || (outstanding == m_workers.size() && m_pending.contains(pendingPreview));
+  }
+
   void Assets::run(std::stop_token stop) {
     logger.debug("worker starting");
     AssetDiagnostics diagnostics;

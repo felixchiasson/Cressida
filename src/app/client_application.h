@@ -882,6 +882,7 @@ namespace app {
       std::chrono::steady_clock::time_point start{};
     };
     std::map<std::string, CosmeticClock> m_cosmeticClocks;
+    void prefetchPreviews(const std::vector<const std::string*>& previews);
     bool picture(
         Node& parent, float x, float y, float width, float height, const std::string& path, float radius,
         bool placeholder = false, bool videoPoster = false, ImageFitMode fit = ImageFitMode::Cover,
@@ -1973,6 +1974,10 @@ namespace app {
     std::vector<TextureHandle> m_retiredImages;
     std::vector<std::uint8_t> m_animationPixels;
     std::map<std::string, ImageUses> m_pendingImages;
+    std::set<std::string> m_prefetchedPreviews;
+    std::string m_pendingPreview;
+    float m_previewScrollTarget = 0;
+    bool m_prefetchOlder = true;
     std::uint64_t m_imageSerial = 0;
     std::uint64_t m_animationDraw = 0;
     std::chrono::milliseconds m_animationDelay = std::chrono::milliseconds::max();
