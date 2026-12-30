@@ -461,6 +461,8 @@ namespace app {
     imageLayer->setSize(availableW, availableH);
     imageLayer->setClipChildren(true);
     const float x = (availableW - iw) / 2 + m_viewPanX, y = (availableH - ih) / 2 + m_viewPanY;
+    std::string title = draft ? draft->upload.filename : "Image";
+    bool failed = false;
     if (draft) {
       auto image = std::make_unique<ImageNode>();
       image->setPosition(x, y);
@@ -481,6 +483,14 @@ namespace app {
         picture(
             *imageLayer, x, y, iw, ih, metadata->chatPreview, Style::surfaceRadius, false, false, ImageFitMode::Contain
         );
+      if (!texture.valid()) {
+        if (m_pendingImages.contains(m_viewImage))
+          title = ready ? "Loading larger preview…" : "Loading image…";
+        else if (found != m_images.end() && found->second.retry != std::chrono::steady_clock::time_point{}) {
+          title = ready ? "Larger preview unavailable" : "Image unavailable";
+          failed = true;
+        }
+      }
     }
     root.addChild(std::move(imageLayer));
     const float hitX = std::max(left, left + x), hitY = std::max(top, top + y);
@@ -490,9 +500,11 @@ namespace app {
         {hitX, hitY, std::max(0.0F, hitRight - hitX), std::max(0.0F, hitBottom - hitY), Action::ImagePan, {}}
     );
     label(
-        root, 28, 53, w - 140, draft ? draft->upload.filename : "Image", Style::fontSizeSection, theme::foreground,
+        root, 28, 53, w - (failed ? 212 : 140), std::move(title), Style::fontSizeSection, theme::foreground,
         FontWeight::SemiBold
     );
+    if (failed)
+      button(root, {w - 148, 46, 76, 32, Action::RetryImage, {}}, "Retry");
     iconButton(root, {w - 64, 46, 32, 32, Action::CloseImage, {}}, "x", "Close image");
     if (m_viewerImages.size() > 1) {
       iconButton(

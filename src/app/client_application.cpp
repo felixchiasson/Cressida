@@ -6489,6 +6489,10 @@ namespace app {
     case Action::CloseImage:
       closeImageViewer();
       break;
+    case Action::RetryImage:
+      if (auto image = m_images.find(m_viewImage); image != m_images.end())
+        image->second.retry = {};
+      break;
     case Action::ImageNext:
       changeImage(1);
       break;

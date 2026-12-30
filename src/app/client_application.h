@@ -161,6 +161,7 @@ namespace app {
       Maximize,
       ViewImage,
       CloseImage,
+      RetryImage,
       ImageNext,
       ImagePrevious,
       Connect,
