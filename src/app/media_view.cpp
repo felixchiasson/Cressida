@@ -68,6 +68,11 @@ namespace app {
     if (m_imageSaveRequest)
       m_filePicker.cancel();
     m_imageSaveRequest = 0;
+    if (auto pending = m_pendingImages.find(m_imageActionSource);
+        pending != m_pendingImages.end() && !pending->second) {
+      m_assets.cancel(pending->first);
+      m_pendingImages.erase(pending);
+    }
     m_imageActionSource.clear();
     m_imageActionViewer.clear();
     m_pendingImageAction = Action::None;
@@ -139,7 +144,7 @@ namespace app {
     m_dragImage = false;
     m_window.invalidate();
   }
-  void ClientApplication::imageViewerAction(Action action) {
+  void ClientApplication::imageViewerAction(Action action, std::span<const std::uint8_t> downloaded) {
     if (m_viewImage.empty())
       return;
     const auto link = viewerMediaLink();
@@ -165,17 +170,13 @@ namespace app {
       } else {
         mime = previewImageMime(link);
         auto source = link.empty() ? m_viewImage : link;
-        if (!mime.empty()) {
-          if (action == Action::CopyImage) {
-            const auto image = std::ranges::find(m_viewerImages, m_viewImage, &ViewerImage::path);
-            source =
-                image != m_viewerImages.end() && image->allowOriginal ? previewSource(m_viewImage, link) : m_viewImage;
-          } else if (source.starts_with(attachmentProxy))
-            source.replace(0, attachmentProxy.size(), attachmentCdn);
-        }
+        if (!mime.empty() && source.starts_with(attachmentProxy))
+          source.replace(0, attachmentProxy.size(), attachmentCdn);
         auto& cached = m_images[source];
         cached.uses |= imageUseMask(ImageUse::Content);
-        if (cached.bytes.empty()) {
+        bytes = downloaded.empty() ? std::span<const std::uint8_t>(cached.bytes) : downloaded;
+        if (bytes.empty()) {
+          const bool originalCopy = action == Action::CopyImage && !mime.empty();
           if (!m_demo && !mime.empty() && action == Action::SaveImage) {
             m_imageSaveRequest = ++m_imageSaveSerial;
             saveFileChooser(
@@ -184,8 +185,10 @@ namespace app {
                 }
             );
             m_imageStatus = "Choose where to save the original image…";
-          } else if (!m_demo && (m_pendingImages.contains(source) || m_assets.request(source))) {
-            m_pendingImages[source] |= imageUseMask(ImageUse::Content);
+          } else if (
+              !m_demo && (m_pendingImages.contains(source) || m_assets.request(source, false, false, originalCopy))
+          ) {
+            m_pendingImages.try_emplace(source, originalCopy ? 0 : imageUseMask(ImageUse::Content));
             m_imageActionSource = source;
             m_imageActionViewer = m_viewImage;
             m_pendingImageAction = action;
@@ -195,7 +198,6 @@ namespace app {
           m_window.invalidate();
           return;
         }
-        bytes = cached.bytes;
         mime = imageMime(bytes);
         name = imageFilename(source, mime);
       }
@@ -203,15 +205,16 @@ namespace app {
         m_imageStatus = "This image could not be copied or saved.";
       else if (action == Action::CopyImage) {
         std::vector<std::uint8_t> png;
-        if (mime != "image/png") {
+        const bool original = !previewImageMime(link).empty() && (mime == "image/png" || mime == "image/jpeg");
+        if (!original && mime != "image/png") {
           if (const auto decoded = decodeRasterImage(bytes.data(), bytes.size()))
             png = encodePng(decoded->pixels.data(), decoded->width, decoded->height);
           bytes = png;
         }
-        if (bytes.empty() || bytes.size() > api::maxUploadBytes)
+        if (bytes.empty() || (!original && bytes.size() > api::maxUploadBytes))
           m_imageStatus = "This image could not be copied to the clipboard.";
         else {
-          m_window.copy({bytes.begin(), bytes.end()}, "image/png");
+          m_window.copy({bytes.begin(), bytes.end()}, original ? mime : "image/png");
           m_imageStatus = "Image copied.";
         }
       } else if (m_demo)

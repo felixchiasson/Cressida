@@ -20,6 +20,7 @@ namespace api {
     std::string path;
     std::vector<unsigned char> bytes;
     std::shared_ptr<const media::Animation> animation;
+    bool originalCopy = false;
   };
   // Public media only. Authentication is never attached to media requests.
   class Assets {
@@ -30,7 +31,9 @@ namespace api {
     Assets();
     explicit Assets(Loader loader);
     ~Assets();
-    bool request(const std::string& path, bool videoPoster = false, bool timelineAnimation = false);
+    bool request(
+        const std::string& path, bool videoPoster = false, bool timelineAnimation = false, bool originalCopy = false
+    );
     void cancel(const std::string& path);
     std::vector<Asset> drain();
     int eventFd() const noexcept { return m_wake.fd(); }
@@ -45,6 +48,7 @@ namespace api {
       bool videoPoster = false;
       std::shared_ptr<std::stop_source> cancellation;
       bool timelineAnimation = false;
+      bool originalCopy = false;
     };
     std::deque<Request> m_queue;
     std::map<std::string, std::shared_ptr<std::stop_source>> m_pending;

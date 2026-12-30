@@ -5063,14 +5063,24 @@ namespace app {
       m_retiredImages.clear();
     }
     for (auto& asset : m_assets.drain()) {
-      m_desktopNotifications.avatarLoaded(asset.path, asset.bytes);
+      imagesChanged = true;
       const auto pending = m_pendingImages.extract(asset.path);
+      if (asset.path == m_imageActionSource) {
+        const auto action = std::exchange(m_pendingImageAction, Action::None);
+        m_imageActionSource.clear();
+        const bool current = std::exchange(m_imageActionViewer, {}) == m_viewImage && !m_viewImage.empty();
+        if (current && !asset.bytes.empty())
+          imageViewerAction(action, asset.bytes);
+        else if (current)
+          m_imageStatus = "Could not load the original image. Try again.";
+      }
+      if (asset.originalCopy)
+        continue;
+      m_desktopNotifications.avatarLoaded(asset.path, asset.bytes);
       if (asset.path == m_pendingPreview) {
         m_pendingPreview.clear();
-        if (asset.bytes.empty() && asset.path != m_imageActionSource) {
-          imagesChanged = true;
+        if (asset.bytes.empty())
           continue;
-        }
       }
       auto& cached = m_images[asset.path];
       cached.uses |= pending.empty() ? imageUseMask(ImageUse::Content) : pending.mapped();
@@ -5092,16 +5102,6 @@ namespace app {
       }
       cached.bytes = std::move(asset.bytes);
       cached.retry = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-      if (asset.path == m_imageActionSource) {
-        const auto action = std::exchange(m_pendingImageAction, Action::None);
-        m_imageActionSource.clear();
-        const bool current = std::exchange(m_imageActionViewer, {}) == m_viewImage && !m_viewImage.empty();
-        if (current && !cached.bytes.empty())
-          imageViewerAction(action);
-        else if (current)
-          m_imageStatus = "Could not load the original image. Try again.";
-      }
-      imagesChanged = true;
     }
     for (auto& [path, cached] : m_images)
       cached.reloadable = !api::mediaUrl(path).empty() || path.starts_with("builtin:");

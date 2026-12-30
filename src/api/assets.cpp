@@ -56,12 +56,14 @@ namespace api {
     };
     constexpr std::size_t maximumPendingBytes = media::animationStorageLimit + maxUploadBytes * 2;
     constexpr std::size_t maximumPendingResults = 128;
+    constexpr std::size_t maximumCopyBytes = 64 * 1024 * 1024;
     struct Download {
       std::vector<unsigned char> bytes;
       std::stop_token stop;
       bool oversized = false, bufferFailed = false;
       int destination = -1;
       std::function<bool()> cancelled;
+      bool originalCopy = false;
       bool stopped() const { return stop.stop_requested() || (cancelled && cancelled()); }
     };
     size_t receive(char* bytes, size_t size, size_t count, void* context) noexcept {
@@ -81,7 +83,7 @@ namespace api {
       }
       // A streamed save only needs the signature in memory.
       const auto keep = download.destination < 0 ? length : std::min(length, 8 - download.bytes.size());
-      if (keep > maxUploadBytes - download.bytes.size()) {
+      if (keep > (download.originalCopy ? maximumCopyBytes : maxUploadBytes) - download.bytes.size()) {
         download.oversized = true;
         return 0;
       }
@@ -109,9 +111,11 @@ namespace api {
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 3000L);
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, data.destination < 0 ? 8000L : 300000L);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, data.destination < 0 && !data.originalCopy ? 8000L : 300000L);
         if (data.destination >= 0)
           curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, curl_off_t{512 * 1024 * 1024});
+        else if (data.originalCopy)
+          curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, curl_off_t{maximumCopyBytes});
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, receive);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &data);
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
@@ -141,10 +145,12 @@ namespace api {
     }
     Asset load(
         CURL* curl, const std::string& path, bool videoPoster, bool timelineAnimation, std::stop_token stop,
-        AssetDiagnostics& diagnostics
+        AssetDiagnostics& diagnostics, bool originalCopy
     ) {
-      Download data{{}, stop};
+      Download data{.stop = stop, .originalCopy = originalCopy};
       fetch(curl, path, data, diagnostics);
+      if (originalCopy)
+        return {path, std::move(data.bytes), {}, true};
       auto animation = timelineAnimation && !videoPoster ? media::prepareLargeAnimation(data.bytes, stop) : nullptr;
       if (!animation)
         animation = videoPoster ? media::decodeVideoPoster(data.bytes, stop) : media::decodeAnimation(data.bytes, stop);
@@ -199,7 +205,7 @@ namespace api {
     m_capacity.notify_all();
     m_workers.clear();
   }
-  bool Assets::request(const std::string& path, bool videoPoster, bool timelineAnimation) {
+  bool Assets::request(const std::string& path, bool videoPoster, bool timelineAnimation, bool originalCopy) {
     if (mediaUrl(path).empty())
       return false;
     std::lock_guard lock(m_mutex);
@@ -217,7 +223,7 @@ namespace api {
     };
     m_queue.insert(
         std::ranges::find_if(m_queue, [&](const auto& pending) { return priority(pending.path) < priority(path); }),
-        {path, videoPoster, std::move(cancellation), timelineAnimation}
+        {path, videoPoster, std::move(cancellation), timelineAnimation, originalCopy}
     );
     m_ready.notify_one();
     return true;
@@ -275,9 +281,11 @@ namespace api {
       const auto requestStop = request.cancellation->get_token();
       if (requestStop.stop_requested())
         continue;
-      auto result = m_loader
-          ? m_loader(request.path, request.videoPoster, requestStop)
-          : load(curl.get(), request.path, request.videoPoster, request.timelineAnimation, requestStop, diagnostics);
+      auto result = m_loader ? m_loader(request.path, request.videoPoster, requestStop)
+                             : load(
+                                   curl.get(), request.path, request.videoPoster, request.timelineAnimation,
+                                   requestStop, diagnostics, request.originalCopy
+                               );
       if (requestStop.stop_requested())
         continue;
       result.path = request.path;

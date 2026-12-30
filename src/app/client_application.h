@@ -1212,7 +1212,7 @@ namespace app {
     void prepareMediaGalleryDemo(int count, bool portrait = false);
     void demoMediaGalleryStep();
     void openImageContext(float x, float y);
-    void imageViewerAction(Action action);
+    void imageViewerAction(Action action, std::span<const std::uint8_t> downloaded = {});
     std::string viewerMediaLink() const;
     void closeImageViewer();
     void enterMediaViewer();
