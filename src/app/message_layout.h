@@ -67,7 +67,7 @@ namespace app {
     bool animated = false;
     std::string videoSource;
     std::optional<api::Sticker> sticker;
-    bool spoiler = false;
+    bool spoiler = false, allowOriginal = false;
     std::string chatPreview, viewerPreview;
   };
   struct MessageLayout {

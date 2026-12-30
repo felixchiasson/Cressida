@@ -1154,6 +1154,22 @@ namespace app {
     return picture(parent, x, y, size, size, path, 0, false, false, ImageFitMode::Contain);
   }
 
+  const std::string& ClientApplication::previewSource(const std::string& preview, const std::string& original) const {
+    const auto image = m_images.find(preview);
+    if (image == m_images.end()
+        || image->second.texture.valid()
+        || image->second.retry == std::chrono::steady_clock::time_point{}
+        || m_pendingImages.contains(preview))
+      return preview;
+    const auto fallback = m_images.find(original);
+    if (fallback != m_images.end()
+        && !fallback->second.texture.valid()
+        && std::chrono::steady_clock::now() >= image->second.retry
+        && !m_pendingImages.contains(original))
+      return preview;
+    return original;
+  }
+
   void ClientApplication::prefetchPreviews(const std::vector<const std::string*>& previews) {
     // Remember attempts only while nearby, so eviction cannot start a download loop.
     std::erase_if(m_prefetchedPreviews, [&](const auto& path) {
@@ -3260,7 +3276,10 @@ namespace app {
                     rectangle(
                         *messageContent, 50 + pic.x, bodyY + pic.y, pic.width, pic.height, panel, Style::radiusMd
                     );
-                  const auto& preview = pic.chatPreview.empty() ? pic.media.url : pic.chatPreview;
+                  const auto& chatPreview = pic.allowOriginal && !pic.chatPreview.empty()
+                      ? previewSource(pic.chatPreview, pic.link)
+                      : pic.chatPreview;
+                  const auto& preview = chatPreview.empty() ? pic.media.url : chatPreview;
                   picture(
                       *messageContent, 50 + pic.x, bodyY + pic.y, pic.width, pic.height, preview, Style::radiusMd, true,
                       false, ImageFitMode::Cover, {}, pic.video ? ImageUse::Content : ImageUse::Timeline
@@ -3280,7 +3299,7 @@ namespace app {
                     if (m_viewImage.empty())
                       m_viewerImages.push_back(
                           {viewer, pic.link.empty() ? pic.media.url : pic.link, static_cast<float>(pic.media.width),
-                           static_cast<float>(pic.media.height), pic.chatPreview}
+                           static_cast<float>(pic.media.height), chatPreview, pic.allowOriginal && !chatPreview.empty()}
                       );
                     m_hits.push_back({px, py, pic.width, pic.height, Action::ViewImage, viewer});
                     const auto cachedImage = m_images.find(preview);
@@ -6490,8 +6509,8 @@ namespace app {
       closeImageViewer();
       break;
     case Action::RetryImage:
-      if (auto image = m_images.find(m_viewImage); image != m_images.end())
-        image->second.retry = {};
+      m_images[m_viewImage].retry = {};
+      m_images[hit.id].retry = {};
       break;
     case Action::ImageNext:
       changeImage(1);

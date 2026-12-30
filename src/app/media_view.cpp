@@ -166,9 +166,11 @@ namespace app {
         mime = previewImageMime(link);
         auto source = link.empty() ? m_viewImage : link;
         if (!mime.empty()) {
-          if (action == Action::CopyImage)
-            source = m_viewImage;
-          else if (source.starts_with(attachmentProxy))
+          if (action == Action::CopyImage) {
+            const auto image = std::ranges::find(m_viewerImages, m_viewImage, &ViewerImage::path);
+            source =
+                image != m_viewerImages.end() && image->allowOriginal ? previewSource(m_viewImage, link) : m_viewImage;
+          } else if (source.starts_with(attachmentProxy))
             source.replace(0, attachmentProxy.size(), attachmentCdn);
         }
         auto& cached = m_images[source];
@@ -443,10 +445,13 @@ namespace app {
     rectangle(root, 0, 36, w, h - layout::Window::titlebarHeight, backdrop);
     m_hits.push_back({0, 36, w, h - layout::Window::titlebarHeight, Action::CloseImage, {}});
     const float left = 60, top = 94, availableW = w - 120, availableH = h - 174;
-    const auto found = m_images.find(m_viewImage);
+    const auto metadata = std::ranges::find(m_viewerImages, m_viewImage, &ViewerImage::path);
+    const auto& source = metadata != m_viewerImages.end() && metadata->allowOriginal
+        ? previewSource(m_viewImage, metadata->url)
+        : m_viewImage;
+    const auto found = m_images.find(source);
     const auto texture = draft ? draft->texture : found == m_images.end() ? TextureHandle{} : found->second.texture;
     float iw = texture.valid() ? texture.width : 640, ih = texture.valid() ? texture.height : 480;
-    const auto metadata = std::ranges::find(m_viewerImages, m_viewImage, &ViewerImage::path);
     if (metadata != m_viewerImages.end() && metadata->width > 0 && metadata->height > 0) {
       iw = metadata->width;
       ih = metadata->height;
@@ -478,13 +483,13 @@ namespace app {
           ? m_images.end()
           : m_images.find(metadata->chatPreview);
       const bool ready = fallback != m_images.end() && fallback->second.texture.valid();
-      if (!picture(*imageLayer, x, y, iw, ih, m_viewImage, Style::surfaceRadius, !ready, false, ImageFitMode::Contain)
+      if (!picture(*imageLayer, x, y, iw, ih, source, Style::surfaceRadius, !ready, false, ImageFitMode::Contain)
           && ready)
         picture(
             *imageLayer, x, y, iw, ih, metadata->chatPreview, Style::surfaceRadius, false, false, ImageFitMode::Contain
         );
       if (!texture.valid()) {
-        if (m_pendingImages.contains(m_viewImage))
+        if (m_pendingImages.contains(source))
           title = ready ? "Loading larger preview…" : "Loading image…";
         else if (found != m_images.end() && found->second.retry != std::chrono::steady_clock::time_point{}) {
           title = ready ? "Larger preview unavailable" : "Image unavailable";
@@ -504,7 +509,7 @@ namespace app {
         FontWeight::SemiBold
     );
     if (failed)
-      button(root, {w - 148, 46, 76, 32, Action::RetryImage, {}}, "Retry");
+      button(root, {w - 148, 46, 76, 32, Action::RetryImage, source}, "Retry");
     iconButton(root, {w - 64, 46, 32, 32, Action::CloseImage, {}}, "x", "Close image");
     if (m_viewerImages.size() > 1) {
       iconButton(

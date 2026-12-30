@@ -179,6 +179,7 @@ namespace api {
     std::string id, filename, url, contentType;
     Media image;
     std::optional<VoiceMessageMetadata> voice;
+    std::uint64_t size = 0;
     bool operator==(const Attachment&) const = default;
   };
   struct EmbedField {

@@ -1752,6 +1752,16 @@ namespace app {
       api::Media media;
       std::string video;
     };
+    const auto allowOriginal = [](const api::Attachment& attachment) {
+      const auto& image = attachment.image;
+      return attachment.size
+          && attachment.size <= 4 * 1024 * 1024
+          && image.width > 0
+          && image.height > 0
+          && std::int64_t{image.width} * image.height <= 2048 * 2048
+          && attachment.url.starts_with(attachmentCdn)
+          && !previewImageMime(attachment.url).empty();
+    };
     const auto visual = [](const api::Attachment& attachment) -> std::optional<AttachmentVisual> {
       const bool video = attachment.contentType.starts_with("video/")
           || (attachment.contentType.empty()
@@ -1808,6 +1818,7 @@ namespace app {
           image.videoSource = std::move(media[index].video);
           image.animated = original.contentType == "image/gif";
           image.spoiler = original.filename.starts_with("SPOILER_");
+          image.allowOriginal = allowOriginal(original);
         }
         y += gallery.height;
         attachmentIndex = end;
@@ -1841,6 +1852,7 @@ namespace app {
       if (!media.empty()) {
         result.pictures.back().spoiler = attachment.filename.starts_with("SPOILER_");
         result.pictures.back().animated = attachment.contentType == "image/gif";
+        result.pictures.back().allowOriginal = allowOriginal(attachment);
       }
     }
     const auto componentButton = [&](const api::EmbedComponentLink& link, float x, float atY, float available,

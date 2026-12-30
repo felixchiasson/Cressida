@@ -749,6 +749,8 @@ namespace api {
             text(item, "id"), text(item, "filename", "Attachment"), text(item, "url"), text(item, "content_type")
         };
         attachment.image = parseMedia(item, attachment.contentType, attachment.filename);
+        if (const auto size = item.find("size"); size != item.end() && size->is_number_integer() && *size > 0)
+          attachment.size = size->get<std::uint64_t>();
         if (attachment.contentType.starts_with("audio/"))
           attachment.voice = parseVoiceMessageMetadata(item);
         if (!attachment.contentType.starts_with("image/") && attachment.image.width == 0)

@@ -884,6 +884,7 @@ namespace app {
     };
     std::map<std::string, CosmeticClock> m_cosmeticClocks;
     void prefetchPreviews(const std::vector<const std::string*>& previews);
+    const std::string& previewSource(const std::string& preview, const std::string& original) const;
     bool picture(
         Node& parent, float x, float y, float width, float height, const std::string& path, float radius,
         bool placeholder = false, bool videoPoster = false, ImageFitMode fit = ImageFitMode::Cover,
@@ -2034,6 +2035,7 @@ namespace app {
       std::string path, url;
       float width = 0, height = 0;
       std::string chatPreview;
+      bool allowOriginal = false;
     };
     std::vector<ViewerImage> m_viewerImages;
     std::string m_viewImage;
