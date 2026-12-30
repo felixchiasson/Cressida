@@ -1281,8 +1281,10 @@ namespace app {
         capPreviewSize(picture.chatPreview, chatEdge);
         return;
       }
-      if (edge <= chatEdge && picture.chatPreview.empty())
+      if (edge <= chatEdge && picture.chatPreview.empty()) {
+        picture.prefetchMedia = true;
         return;
+      }
 
       // Preserve the signed query and format when replacing an existing preview size.
       std::string base(attachmentProxy);

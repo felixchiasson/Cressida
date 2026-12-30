@@ -3523,9 +3523,10 @@ namespace app {
             if (message.deleted || blockedMessage(message) || message.id.starts_with("pending:"))
               return;
             for (const auto& pic : layouts[i]->pictures) {
-              if (pic.chatPreview.empty() || (pic.spoiler && !spoilersVisible(message.id)))
+              const auto& preview = pic.prefetchMedia ? pic.media.url : pic.chatPreview;
+              if (preview.empty() || (pic.spoiler && !spoilersVisible(message.id)))
                 continue;
-              nearbyPreviews.push_back(&pic.chatPreview);
+              nearbyPreviews.push_back(&preview);
               break;
             }
           };
