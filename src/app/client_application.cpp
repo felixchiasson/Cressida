@@ -2194,11 +2194,13 @@ namespace app {
         std::map<std::string_view, const api::Message*> replySources;
         for (const auto& message : timeline)
           replySources.emplace(message.id, &message);
+        // Round up to quarter-scale steps and keep previews between 640 and 1024 px.
+        const auto& renderer = m_window.target().renderer();
+        const int chatPreviewEdge = 128 * std::clamp(static_cast<int>(std::ceil(renderer.renderScale() * 4)), 5, 8);
         ChatSelectionDocument selectionDocument;
         for (std::size_t i = 0; i < timeline.size(); ++i) {
           const auto& message = timeline[i];
           auto& cached = m_messageLayouts[message.id];
-          const auto& renderer = m_window.target().renderer();
           const auto timestampDay = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
           auto reply = message.reply;
           if (reply) {
@@ -2266,6 +2268,7 @@ namespace app {
                   displayed, textWidth, measure, m_preferences.messageSize,
                   {.emojiImageLinks = m_preferences.emojiImageLinks && m_preferences.showImages,
                    .compact = m_preferences.compact,
+                   .chatPreviewEdge = chatPreviewEdge,
                    .unicodeEmoji = [this](std::string_view text) { return m_emojiCatalog.isUnicode(text); },
                    .channelMention = [this](auto guild, auto channel) { return channelMention(guild, channel); },
                    .roleMention = [this](

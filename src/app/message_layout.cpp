@@ -1210,7 +1210,7 @@ namespace app {
     }
   } // namespace
   namespace {
-    void prepareImagePreviews(MessagePicture& picture) {
+    void prepareImagePreviews(MessagePicture& picture, int chatEdge) {
       const auto& media = picture.media;
       if (picture.animated
           || picture.video
@@ -1244,7 +1244,7 @@ namespace app {
         picture.viewerPreview = picture.chatPreview;
         return;
       }
-      if (edge <= 1024 && picture.chatPreview.empty())
+      if (edge <= chatEdge && picture.chatPreview.empty())
         return;
 
       // Preserve the signed query and format when replacing an existing preview size.
@@ -1268,8 +1268,8 @@ namespace app {
       };
       if (edge > 2048 || !picture.chatPreview.empty())
         picture.viewerPreview = resized(2048);
-      if (picture.chatPreview.empty() || (picture.chatPreview == media.url && edge > 1024))
-        picture.chatPreview = resized(1024);
+      if (picture.chatPreview.empty() || (picture.chatPreview == media.url && edge > chatEdge))
+        picture.chatPreview = resized(chatEdge);
     }
 
     MessageLayout parseMessage(
@@ -2090,7 +2090,7 @@ namespace app {
     }
     // Cache the request URL with the layout and keep the source intact for image actions.
     for (auto& picture : result.pictures)
-      prepareImagePreviews(picture);
+      prepareImagePreviews(picture, options.chatPreviewEdge);
     if (!message.stickers.empty()) {
       if (y > 0)
         y += 4;

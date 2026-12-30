@@ -114,6 +114,7 @@ namespace app {
   };
   struct MessageOptions {
     bool emojiImageLinks = false, compact = false;
+    int chatPreviewEdge = 1024;
     std::function<bool(std::string_view)> unicodeEmoji;
     bool discordTimestamps = true;
     bool mentionPrefix = true;
