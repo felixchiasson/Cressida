@@ -84,7 +84,7 @@ namespace app {
         GMainContext* context, GCancellable* cancellation, std::uint64_t id, const std::string& title,
         const std::vector<std::string>& types, std::size_t maximum, bool multiple, bool saving, const std::string& name,
         std::span<const std::uint8_t> bytes, std::size_t maximumFiles, std::size_t maximumTotal,
-        std::string& parentWindow, const FilePicker::Writer& writer
+        std::string& parentWindow, const FilePicker::Writer& writer, std::stop_token stop
     ) {
       PickedFile result{.request = id};
       GError* error = nullptr;
@@ -117,7 +117,7 @@ namespace app {
             GVariant* values = nullptr;
             g_variant_get(parameters, "(u@a{sv})", &response, &values);
             selection->received = true;
-            selection->cancelled = response == 1;
+            selection->cancelled = selection->cancelled || response == 1;
             if (response == 0) {
               gchar** uris = nullptr;
               if (g_variant_lookup(values, "uris", "^as", &uris) && uris && uris[0]) {
@@ -147,7 +147,8 @@ namespace app {
                 g_main_loop_get_context(selection->loop), G_PRIORITY_HIGH,
                 [](gpointer data) -> gboolean {
                   const auto& state = *static_cast<SelectionRef*>(data);
-                  state->cancelled = true;
+                  if (!state->received)
+                    state->cancelled = true;
                   g_main_loop_quit(state->loop);
                   return G_SOURCE_REMOVE;
                 },
@@ -222,12 +223,14 @@ namespace app {
       while (g_main_context_pending(context))
         g_main_context_iteration(context, false);
       g_object_unref(connection);
-      result.cancelled = state->cancelled || g_cancellable_is_cancelled(cancellation);
+      result.cancelled = state->cancelled || (!saving && g_cancellable_is_cancelled(cancellation));
       result.error = state->error;
       if (!result.cancelled && result.error.empty() && !state->uri.empty()) {
-        if (saving)
-          result = FilePicker::writeSelection(state->uri, bytes, cancellation, writer);
-        else if (multiple) {
+        if (saving) {
+          std::unique_ptr<GCancellable, decltype(&g_object_unref)> save(g_cancellable_new(), g_object_unref);
+          std::stop_callback shutdown(stop, [&] { g_cancellable_cancel(save.get()); });
+          result = FilePicker::writeSelection(state->uri, bytes, save.get(), writer);
+        } else if (multiple) {
           std::size_t total = 0;
           for (const auto& uri : state->uris) {
             if (g_cancellable_is_cancelled(cancellation)) {
@@ -419,7 +422,7 @@ namespace app {
         result = selectFile(
             context, cancellation, request.id, request.title, request.types, request.maximum, request.multiple,
             request.saving, request.name, request.bytes, request.maximumFiles, request.maximumTotal,
-            request.parentWindow, request.writer
+            request.parentWindow, request.writer, stop
         );
       result.request = request.id;
       result.saving = request.saving;
@@ -457,7 +460,7 @@ namespace app {
           for (auto& file : result.files)
             raster(file, true);
       }
-      if (g_cancellable_is_cancelled(cancellation)) {
+      if (!request.saving && g_cancellable_is_cancelled(cancellation)) {
         result.cancelled = true;
         result.bytes.clear();
         result.raster.reset();
