@@ -206,7 +206,7 @@ namespace app {
       else if (action == Action::CopyImage) {
         std::vector<std::uint8_t> png;
         const bool original = !previewImageMime(link).empty() && (mime == "image/png" || mime == "image/jpeg");
-        if (!original && mime != "image/png") {
+        if (mime != "image/png") {
           if (const auto decoded = decodeRasterImage(bytes.data(), bytes.size()))
             png = encodePng(decoded->pixels.data(), decoded->width, decoded->height);
           bytes = png;
@@ -214,7 +214,7 @@ namespace app {
         if (bytes.empty() || (!original && bytes.size() > api::maxUploadBytes))
           m_imageStatus = "This image could not be copied to the clipboard.";
         else {
-          m_window.copy({bytes.begin(), bytes.end()}, original ? mime : "image/png");
+          m_window.copy({bytes.begin(), bytes.end()}, "image/png");
           m_imageStatus = "Image copied.";
         }
       } else if (m_demo)
