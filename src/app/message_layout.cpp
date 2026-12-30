@@ -12,6 +12,7 @@
 #include "ui/style.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <md4c.h>
@@ -1210,6 +1211,42 @@ namespace app {
     }
   } // namespace
   namespace {
+    void capPreviewSize(std::string& url, int limit) {
+      const auto start = url.find('?');
+      if (start == std::string::npos)
+        return;
+      struct Dimension {
+        std::size_t offset, length;
+        int value;
+      };
+      Dimension dimensions[2]{};
+      int count = 0, edge = 0;
+      const auto query = std::string_view(url).substr(start + 1);
+      for (const auto field : query | std::views::split('&')) {
+        const std::string_view option(field);
+        if (option.starts_with("animated="))
+          return;
+        if (!option.starts_with("width=") && !option.starts_with("height="))
+          continue;
+        const auto value = option.substr(option.find('=') + 1);
+        int size = 0;
+        const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), size);
+        if (error != std::errc{} || end != value.data() + value.size() || size <= 0 || count == 2)
+          return;
+        dimensions[count++] = {static_cast<std::size_t>(value.data() - url.data()), value.size(), size};
+        edge = std::max(edge, size);
+      }
+      if (edge <= limit)
+        return;
+      while (count) {
+        const auto& [offset, length, value] = dimensions[--count];
+        const auto scaled = (std::int64_t{value} * limit + edge / 2) / edge;
+        url.replace(offset, length, std::to_string(std::max<std::int64_t>(1, scaled)));
+      }
+      if (url.starts_with(attachmentCdn))
+        url.replace(0, attachmentCdn.size(), attachmentProxy);
+    }
+
     void prepareImagePreviews(MessagePicture& picture, int chatEdge) {
       const auto& media = picture.media;
       if (picture.animated
@@ -1230,11 +1267,10 @@ namespace app {
       // A pasted preview can specify a size that Discord omitted from the proxy URL.
       const auto link = std::string_view(picture.link).substr(0, picture.link.find('#'));
       if (query.contains("width=") || query.contains("height="))
-        picture.chatPreview = media.url;
+        picture.chatPreview = url;
       else if (
           link.starts_with(attachmentProxy)
-          && link.contains("width=")
-          && link.contains("height=")
+          && (link.contains("width=") || link.contains("height="))
           && link.substr(0, link.find('?')).substr(attachmentProxy.size()) == path
       )
         picture.chatPreview = api::mediaUrl(link);
@@ -1242,6 +1278,7 @@ namespace app {
       const int edge = std::max(media.width, media.height);
       if (media.width <= 0 || media.height <= 0) {
         picture.viewerPreview = picture.chatPreview;
+        capPreviewSize(picture.chatPreview, chatEdge);
         return;
       }
       if (edge <= chatEdge && picture.chatPreview.empty())
@@ -1268,8 +1305,10 @@ namespace app {
       };
       if (edge > 2048 || !picture.chatPreview.empty())
         picture.viewerPreview = resized(2048);
-      if (picture.chatPreview.empty() || (picture.chatPreview == media.url && edge > chatEdge))
+      if (picture.chatPreview.empty())
         picture.chatPreview = resized(chatEdge);
+      else
+        capPreviewSize(picture.chatPreview, chatEdge);
     }
 
     MessageLayout parseMessage(
